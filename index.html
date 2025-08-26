@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Detector de señas (MediaPipe + KNN) — Entorno seguro requerido</title>
+  <!-- MediaPipe CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <style>
+    :root { --bg:#0b1020; --card:#11162a; --muted:#a9b3c9; --accent:#4ade80; --danger:#ef4444; }
+    *{box-sizing:border-box}
+    body{margin:0;background:linear-gradient(180deg,#0b1020,#0f1733);color:#e6ecff;font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif}
+    header{padding:18px 20px;border-bottom:1px solid #1f2a44;background:#0f1530;position:sticky;top:0;z-index:10}
+    h1{font-size:20px;margin:0}
+    main{display:grid;grid-template-columns: 1.2fr 1fr;gap:16px;padding:16px}
+    .panel{background:var(--card);border:1px solid #1f2a44;border-radius:16px;padding:14px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    label{font-size:12px;color:var(--muted)}
+    input, select, button{border-radius:12px;border:1px solid #223155;background:#121c3a;color:#e6ecff;padding:10px 12px}
+    input[type="number"]{width:90px}
+    button{cursor:pointer}
+    button.primary{background:#132a1b;border-color:#1e3a2b}
+    button.primary:hover{filter:brightness(1.1)}
+    button.secondary{background:#1b203a}
+    .danger{background:#3a1b1b;border-color:#5a2a2a}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .hint{font-size:12px;color:var(--muted)}
+    .big-label{font-size:42px;font-weight:800;letter-spacing:1px}
+    .pill{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;background:#18213e;border:1px solid #243056;font-size:12px}
+    .ok{color:var(--accent)}
+    .warn{color:#fbbf24}
+    .err{color:var(--danger)}
+    canvas{width:100%;height:auto;border-radius:12px;border:1px solid #243056;background:#000}
+    video{display:none}
+    .list{max-height:180px;overflow:auto;border:1px solid #243056;border-radius:12px;padding:8px;background:#0e1326}
+    .kbd{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;background:#0b132d;border:1px solid #223155;padding:2px 6px;border-radius:6px}
+    pre.snip{background:#071025;padding:10px;border-radius:8px;border:1px solid #16243b;color:#9cc3ff;overflow:auto}
+    footer{padding:12px 16px;color:#98a4c9}
+    .errorBox{background:#2b0b0b;border:1px solid #4b1515;padding:10px;border-radius:8px}
+    a.cmd{color:#9cc3ff;text-decoration:underline}
+    @media (max-width: 980px){ main{grid-template-columns:1fr} }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>✋ Detector de señas — MediaPipe Hands + KNN (navegador)</h1>
+  </header>
+  <main>
+    <section class="panel">
+      <div class="row" style="justify-content:space-between;align-items:flex-end">
+        <div>
+          <div class="pill" id="httpsStatus">🔒 Verificando entorno...</div>
+          <div class="hint" id="permissionHint">Para usar la cámara, abre este archivo con un servidor local (por ejemplo, <span class="kbd">VSCode → Live Server</span>) o súbelo a un sitio con HTTPS. Si ves un error "Permission denied", revisa la caja de soluciones abajo.</div>
+        </div>
+        <div class="row">
+          <button id="btnStart" class="primary">🎥 Iniciar cámara</button>
+          <button id="btnStop" class="secondary">⏹️ Detener</button>
+        </div>
+      </div>
+
+      <div style="margin-top:12px">
+        <canvas id="canvas" width="960" height="540"></canvas>
+        <video id="video" playsinline muted></video>
+      </div>
+
+      <div class="row" style="margin-top:12px;justify-content:space-between">
+        <div class="big-label" id="liveLabel">—</div>
+        <div class="row">
+          <label><input type="checkbox" id="chkSpeak">  🔊 Voz</label>
+          <label class="pill">Confianza: <span id="conf">0</span></label>
+        </div>
+      </div>
+
+      <div style="margin-top:12px">
+        <div class="row">
+          <input type="file" id="videoFile" accept="video/*" />
+          <button id="btnUseFile" class="secondary">▶️ Usar video (archivo)</button>
+          <button id="btnDemo" class="secondary">🧪 Modo demo (sin cámara)</button>
+          <button id="btnTestLogic" class="secondary">✅ Probar lógica (tests)</button>
+        </div>
+      </div>
+
+      <div id="errorPanel" style="margin-top:10px;display:none" class="errorBox">
+        <strong>Error:</strong> <span id="errorMsg">—</span>
+        <div style="margin-top:8px;display:flex;gap:8px">
+          <button id="btnRetryPerm" class="secondary">🔁 Reintentar permisos</button>
+          <button id="btnShowSteps" class="secondary">🛠️ Ver pasos para solucionar</button>
+        </div>
+      </div>
+
+      <div id="stepsPanel" style="margin-top:10px;display:none" class="hint">
+        <strong>Pasos rápidos para habilitar la cámara:</strong>
+        <ol>
+          <li>Asegúrate de abrir la página desde <code>http://localhost</code> o <code>https://</code>. Ejemplos de servidores locales:
+            <pre class="snip"># Python 3
+python -m http.server 8000
+
+# Node (http-server)
+npx http-server -p 8000
+
+# Live Server (VSCode) -> botón "Go Live"</pre>
+          </li>
+          <li>Si estás en HTTPS y aún así falla, haz clic en el candado de la barra de direcciones y permite la cámara para este sitio.</li>
+          <li>Si usas un entorno sandbox (editor online), descarga el archivo y prueba localmente.</li>
+          <li>Como alternativa, usa <strong>Usar video (archivo)</strong> o <strong>Modo demo</strong> para probar la lógica sin cámara.</li>
+        </ol>
+      </div>
+
+    </section>
+
+    <section class="panel">
+      <h3 style="margin-top:0">📦 Dataset y entrenamiento (rápido)</h3>
+      <div class="grid">
+        <div>
+          <label>Etiqueta (palabra/seña)</label>
+          <input id="labelInput" placeholder="Ej: HOLA" />
+        </div>
+        <div>
+          <label># de frames por muestra</label>
+          <input id="framesPerSample" type="number" min="1" value="20" />
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:8px">
+        <button id="btnRecord" class="primary">⏺️ Grabar muestra</button>
+        <button id="btnUndo" class="secondary">↩️ Deshacer última</button>
+        <button id="btnClear" class="danger">🧹 Limpiar dataset</button>
+      </div>
+
+      <div class="row" style="margin-top:8px">
+        <button id="btnDownload" class="secondary">💾 Descargar dataset</button>
+        <input id="fileInput" type="file" accept="application/json" />
+        <button id="btnLoad" class="secondary">📤 Cargar dataset</button>
+      </div>
+
+      <div class="hint" style="margin-top:6px">
+        Consejos: graba 3–5 muestras por etiqueta, mantén luz uniforme y la mano centrada. Repite con ligeras variaciones de ángulo y distancia.
+      </div>
+
+      <div style="margin-top:10px">
+        <strong>Clases registradas:</strong>
+        <div class="list" id="classList"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="hint">Si recibes <code>NotAllowedError: Permission denied</code>, significa que el navegador bloqueó el acceso. Ejecuta la app desde <strong>https://</strong> o desde <strong>http://localhost</strong>. Si no estás seguro de cómo, usa la sección "Ver pasos para solucionar" arriba o prueba el <strong>Modo demo</strong>.</div>
+  </footer>
+
+  <script>
+    // -----------------------------
+    // Utilidades y estado
+    // -----------------------------
+    const byId = id => document.getElementById(id);
+    const videoEl = byId('video');
+    const canvasEl = byId('canvas');
+    const ctx = canvasEl.getContext('2d');
+    const httpsStatusEl = byId('httpsStatus');
+    const permissionHintEl = byId('permissionHint');
+    const liveLabelEl = byId('liveLabel');
+    const confEl = byId('conf');
+    const chkSpeak = byId('chkSpeak');
+    const errorPanel = byId('errorPanel');
+    const errorMsg = byId('errorMsg');
+    const stepsPanel = byId('stepsPanel');
+
+    let mediaStream = null;
+    let hands = null;
+    let processing = false;
+    let rafId = null;
+
+    let DATASET = [];
+    let history = [];
+    let isRecording = false;
+    let framesToCapture = 20;
+    let currentLabel = '';
+    let capturedSoFar = 0;
+
+    const K = 5;
+    const SMOOTH_W = 7;
+    const smoothQueue = [];
+    let lastSpoken = {label: null, t: 0};
+
+    // variable global para conocer si la página está en origen seguro
+    let isSecureOrigin = false;
+
+    // -----------------------------
+    // Verificar entorno (ahora como función reutilizable)
+    // -----------------------------
+    function checkSecure(){
+      isSecureOrigin = (location.protocol === 'https:') || (location.hostname === 'localhost') || (location.hostname === '127.0.0.1');
+      httpsStatusEl.innerHTML = isSecureOrigin ? '🔒 Servido en HTTPS/localhost' : '⚠️ Abre con Live Server o HTTPS';
+      httpsStatusEl.className = 'pill ' + (isSecureOrigin ? 'ok' : 'warn');
+
+      // Consultar estado de permiso si es posible
+      if(navigator.permissions && navigator.permissions.query){
+        try{
+          navigator.permissions.query({ name: 'camera' }).then(p => {
+            if(p.state === 'denied'){
+              permissionHintEl.innerHTML = 'El permiso para la cámara está denegado. Habilítalo en la configuración del sitio o usa localhost/HTTPS.';
+            }else if(p.state === 'prompt'){
+              permissionHintEl.innerHTML = 'El navegador pedirá permiso cuando pulses "Iniciar cámara". Acepta el permiso.';
+            }else{
+              permissionHintEl.innerHTML = 'Pulsa "Iniciar cámara" para activar la cámara.';
+            }
+            p.onchange = () => { checkSecure(); };
+          }).catch(()=>{});
+        }catch(e){ /* ignore */ }
+      }
+    }
+
+    // Ejecutamos comprobación inicial
+    checkSecure();
+
+    // -----------------------------
+    // Inicializar MediaPipe Hands
+    // -----------------------------
+    function initHands(){
+      if(hands) return;
+      hands = new Hands({ locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+      hands.setOptions({ maxNumHands: 1, modelComplexity: 1, selfieMode: true, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+      hands.onResults(onResults);
+    }
+
+    // -----------------------------
+    // Inicio de cámara (control fuerte: no intentar si no es seguro)
+    // -----------------------------
+    async function startCamera(){
+      initHands();
+      clearError();
+
+      // Si el origen no es seguro, bloquear y mostrar instrucciones en vez de intentar pedir permisos.
+      if(!isSecureOrigin){
+        showError('Origen inseguro: la cámara sólo funciona en HTTPS o en http://localhost. Abre el archivo desde localhost o usa un servidor HTTPS.');
+        return;
+      }
+
+      if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+        showError('Tu navegador no soporta getUserMedia. Prueba con Chrome/Edge/Firefox actualizados.');
+        return;
+      }
+
+      try{
+        const constraints = { video: { width: 960, height: 540, facingMode: 'user' } };
+        mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
+        videoEl.srcObject = mediaStream;
+        await videoEl.play();
+        startProcessingLoop();
+      }catch(err){
+        handleCameraError(err);
+      }
+    }
+
+    function stopCamera(){
+      stopProcessingLoop();
+      if(mediaStream){ mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
+      videoEl.pause(); videoEl.srcObject = null;
+      ctx.clearRect(0,0,canvasEl.width, canvasEl.height);
+      liveLabelEl.textContent = '—'; confEl.textContent = '0';
+      clearError();
+    }
+
+    // -----------------------------
+    // Loop de procesamiento (usa requestAnimationFrame)
+    // -----------------------------
+    function startProcessingLoop(){
+      if(processing) return;
+      processing = true;
+      async function frame(){
+        if(!processing) return;
+        try{
+          if(videoEl.readyState >= 2){ await hands.send({ image: videoEl }); }
+        }catch(e){ console.warn('Error en hands.send:', e); }
+        rafId = requestAnimationFrame(frame);
+      }
+      frame();
+    }
+
+    function stopProcessingLoop(){ processing = false; if(rafId) cancelAnimationFrame(rafId); rafId = null; }
+
+    // -----------------------------
+    // Manejo de errores de cámara con mensajes claros
+    // -----------------------------
+    function handleCameraError(err){ console.error('Camera error:', err); if(err && err.name){
+      if(err.name === 'NotAllowedError' || err.name === 'SecurityError' || err.name === 'PermissionDeniedError'){
+        showError('Permiso denegado para la cámara. Habilítalo en la configuración del sitio o usa localhost/HTTPS.'); return;
+      }
+      if(err.name === 'NotFoundError' || err.name === 'OverconstrainedError'){
+        showError('No se encontró una cámara disponible. ¿Tienes una cámara conectada o activa?'); return;
+      }
+      if(err.name === 'NotReadableError'){
+        showError('No se puede acceder a la cámara (posible conflicto con otra aplicación). Cierra otras apps que usen la cámara e inténtalo de nuevo.'); return;
+      }
+    }
+    showError('Error al acceder a la cámara: ' + (err && err.message ? err.message : String(err)) ); }
+
+    function showError(msg){ errorPanel.style.display = 'block'; errorMsg.textContent = msg; }
+    function clearError(){ errorPanel.style.display = 'none'; errorMsg.textContent = ''; }
+
+    // -----------------------------
+    // onResults: dibujo + lógica
+    // -----------------------------
+    function onResults(results){
+      ctx.save(); ctx.clearRect(0,0,canvasEl.width, canvasEl.height);
+      if(results.image) ctx.drawImage(results.image, 0, 0, canvasEl.width, canvasEl.height);
+      let labelOut = '—'; let confOut = 0;
+
+      if(results.multiHandLandmarks && results.multiHandLandmarks.length){
+        const lm = results.multiHandLandmarks[0];
+        drawConnectors(ctx, lm, HAND_CONNECTIONS, {color: '#4ade80', lineWidth: 3});
+        drawLandmarks(ctx, lm, {color: '#e11d48', lineWidth: 1});
+
+        const vec = normalizeLandmarks(lm);
+
+        if(isRecording && currentLabel){ DATASET.push({ vec: new Float32Array(vec), label: currentLabel }); capturedSoFar++; if(capturedSoFar >= framesToCapture){ isRecording = false; history.push(framesToCapture); toast(`Muestra completada: ${currentLabel} (+${framesToCapture})`); updateClassList(); } }
+
+        if(DATASET.length >= K){ const pred = predictKNN(vec, DATASET, K); if(pred){ labelOut = pred.label; confOut = pred.confidence; smoothQueue.push(labelOut); if(smoothQueue.length > SMOOTH_W) smoothQueue.shift(); const stable = majority(smoothQueue); if(stable){ labelOut = stable.label; confOut = stable.ratio; } maybeSpeak(labelOut, confOut); } }
+      }
+
+      drawLabelOverlay(ctx, labelOut, confOut);
+      liveLabelEl.textContent = labelOut;
+      confEl.textContent = (confOut*100|0) + '%';
+      ctx.restore();
+    }
+
+    // -----------------------------
+    // Normalización y k-NN
+    // -----------------------------
+    function normalizeLandmarks(landmarks){ const baseX = landmarks[0].x, baseY = landmarks[0].y; const rel = landmarks.map(p => ({x: p.x - baseX, y: p.y - baseY})); let maxAbs = 1e-6; for(const p of rel){ maxAbs = Math.max(maxAbs, Math.abs(p.x), Math.abs(p.y)); } const out = []; for(const p of rel){ out.push(p.x/maxAbs, p.y/maxAbs); } return out; }
+
+    function predictKNN(vec, dataset, k){ const dists = dataset.map((s,i) => ({i, d: l2(vec, s.vec)})); dists.sort((a,b)=>a.d-b.d); const top = dists.slice(0, Math.min(k, dists.length)); const votes = new Map(); for(const {i} of top){ const lbl = dataset[i].label; votes.set(lbl, (votes.get(lbl)||0)+1); } let bestLabel = null, bestVotes = -1; votes.forEach((v,l)=>{ if(v>bestVotes){ bestVotes=v; bestLabel=l;} }); return { label: bestLabel, confidence: bestVotes / top.length }; }
+
+    function l2(a,b){ let s=0; for(let i=0;i<a.length;i++){ const dx = a[i]-b[i]; s += dx*dx; } return Math.sqrt(s); }
+
+    function majority(arr){ if(arr.length===0) return null; const m = new Map(); for(const x of arr) m.set(x, (m.get(x)||0)+1); let best=null, cnt=0; m.forEach((v,k)=>{ if(v>cnt){cnt=v; best=k;} }); return { label: best, ratio: cnt/arr.length }; }
+
+    // -----------------------------
+    // UI overlays y audio
+    // -----------------------------
+    function drawLabelOverlay(ctx,label,conf){ ctx.save(); ctx.font='700 28px system-ui, sans-serif'; ctx.fillStyle='rgba(0,0,0,0.45)'; ctx.fillRect(12,12,360,64); ctx.fillStyle='#e6ecff'; ctx.fillText(`Seña: ${label}`, 24,50); ctx.font='500 16px system-ui, sans-serif'; ctx.fillStyle='#a9b3c9'; ctx.fillText(`Confianza: ${(conf*100|0)}%`, 24,74); ctx.restore(); }
+
+    function maybeSpeak(label, conf){ if(!chkSpeak.checked) return; const now = performance.now(); if(label && conf >= 0.7 && (lastSpoken.label !== label || (now - lastSpoken.t) > 2500)){ const utter = new SpeechSynthesisUtterance(label); utter.lang = 'es-PE'; window.speechSynthesis.cancel(); window.speechSynthesis.speak(utter); lastSpoken = {label,t:now}; } }
+
+    function toast(msg){ console.log('[INFO]', msg); }
+
+    // -----------------------------
+    // Dataset UI helpers
+    // -----------------------------
+    function updateClassList(){ const div = byId('classList'); const tally = new Map(); for(const s of DATASET){ tally.set(s.label, (tally.get(s.label)||0)+1); } const entries = [...tally.entries()].sort((a,b)=> a[0].localeCompare(b[0])); if(entries.length===0){ div.innerHTML = '<span class="hint">Sin datos aún. Graba muestras con la cámara encendida.</span>'; return; } div.innerHTML = entries.map(([lbl,n])=> `<div>• <strong>${lbl}</strong>: ${n} frames</div>`).join('');
